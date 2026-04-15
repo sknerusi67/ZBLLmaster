@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Play, Square, RotateCcw, Settings2, Layers, Circle, GraduationCap, Star, Clock, Trash2 } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 import { useStore } from '../store';
 import zbllData from '../data/zbll.json';
 import { CubeViewer } from '../components/CubeViewer';
@@ -15,6 +16,18 @@ export default function Practice() {
   const [isRunning, setIsRunning] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [showAlg, setShowAlg] = useState(false);
+
+  const calculateAoN = (solves: typeof history, n: number) => {
+    if (solves.length < n) return null;
+    const recent = solves.slice(-n).map(s => s.time).sort((a, b) => a - b);
+    // Remove best and worst
+    const trimmed = recent.slice(1, -1);
+    const sum = trimmed.reduce((a, b) => a + b, 0);
+    return sum / trimmed.length;
+  };
+
+  const ao5 = calculateAoN(history, 5);
+  const ao12 = calculateAoN(history, 12);
 
   const getAvailableCases = useCallback(() => {
     return zbllData.filter(c => {
@@ -44,6 +57,19 @@ export default function Practice() {
 
     if (settings.practiceMode === 'random') {
       selectedCase = available[Math.floor(Math.random() * available.length)];
+    } else if (settings.practiceMode === 'srs') {
+      const now = Date.now();
+      const srsCases = available.map(c => {
+        const srsData = useStore.getState().srs[c.caseName] || { nextReviewDate: 0 };
+        return { ...c, nextReviewDate: srsData.nextReviewDate };
+      });
+      srsCases.sort((a, b) => a.nextReviewDate - b.nextReviewDate);
+      
+      // Pick from the top 3 most due cases
+      const dueCases = srsCases.filter(c => c.nextReviewDate <= now);
+      const pool = dueCases.length > 0 ? dueCases : srsCases;
+      const topN = pool.slice(0, Math.min(3, pool.length));
+      selectedCase = topN[Math.floor(Math.random() * topN.length)];
     } else {
       const casesWithMetrics = available.map(c => {
         const alg = favoriteAlgs[c.caseName] || c.algs[0];
@@ -82,6 +108,18 @@ export default function Practice() {
       selectedCase = topN[Math.floor(Math.random() * topN.length)];
     }
 
+    if (settings.practiceMode === 'hard_scramble') {
+      const aufs = ['', 'U ', 'U\' ', 'U2 '];
+      const rots = ['', 'y ', 'y\' ', 'y2 '];
+      const randomAuf1 = aufs[Math.floor(Math.random() * aufs.length)];
+      const randomAuf2 = aufs[Math.floor(Math.random() * aufs.length)];
+      const randomRot = rots[Math.floor(Math.random() * rots.length)];
+      selectedCase = {
+        ...selectedCase,
+        setup: `${randomAuf1}${randomRot}${selectedCase.setup} ${randomAuf2}`.trim()
+      };
+    }
+
     setCurrentCase(selectedCase);
     setShowAlg(false);
     setTime(0);
@@ -104,10 +142,34 @@ export default function Practice() {
     return () => clearInterval(interval);
   }, [isRunning]);
 
+  const handleTimerDown = useCallback((e?: Event | React.SyntheticEvent) => {
+    if (isRunning) {
+      // Stop timer
+      setIsRunning(false);
+      setShowAlg(true);
+      if (currentCase) {
+        addSolve({ caseName: currentCase.caseName, time });
+      }
+    } else if (!isRunning) {
+      if (showAlg) {
+        nextScramble();
+      }
+      setIsReady(true);
+    }
+  }, [isRunning, showAlg, currentCase, time, addSolve, nextScramble]);
+
+  const handleTimerUp = useCallback((e?: Event | React.SyntheticEvent) => {
+    if (isReady) {
+      setIsReady(false);
+      setIsRunning(true);
+    }
+  }, [isReady]);
+
   // Keyboard handling for timer
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
       // Prevent default scrolling for spacebar
       if (e.code === 'Space') {
@@ -115,29 +177,18 @@ export default function Practice() {
       }
 
       if (isRunning) {
-        // Stop timer on ANY key press
-        setIsRunning(false);
-        setShowAlg(true);
-        if (currentCase) {
-          addSolve({ caseName: currentCase.caseName, time });
-        }
+        handleTimerDown(e);
       } else if (!isRunning && e.code === 'Space') {
-        if (showAlg) {
-          nextScramble();
-        }
-        // Only ready up on Space
-        setIsReady(true);
+        handleTimerDown(e);
       }
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      
       if (e.code === 'Space') {
         e.preventDefault();
-        
-        if (isReady) {
-          setIsReady(false);
-          setIsRunning(true);
-        }
+        handleTimerUp(e);
       }
     };
 
@@ -147,7 +198,7 @@ export default function Practice() {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [isRunning, isReady, time, nextScramble, showAlg, currentCase, addSolve]);
+  }, [isRunning, isReady, handleTimerDown, handleTimerUp]);
 
   const formatTime = (ms: number) => {
     const seconds = Math.floor(ms / 1000);
@@ -175,6 +226,8 @@ export default function Practice() {
               className="w-full appearance-none bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 py-3 px-4 pr-8 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all font-medium"
             >
               <option value="random">Random Cases</option>
+              <option value="srs">Smart Practice (SRS)</option>
+              <option value="hard_scramble">Hard Scrambles</option>
               <option value="slowest">Slowest Cases</option>
               <option value="fastest">Fastest Cases</option>
               <option value="longest">Longest Algs (Moves)</option>
@@ -248,23 +301,43 @@ export default function Practice() {
               <Clock size={14} />
               History
             </h3>
-            {history.length > 0 && (
-              <button 
-                onClick={clearHistory} 
-                className="text-xs text-red-500 hover:text-red-600 flex items-center gap-1 transition-colors"
-              >
-                <Trash2 size={12} />
-                Clear
-              </button>
-            )}
+            <div className="flex gap-2 items-center">
+              {ao5 && (
+                <span className="text-xs font-mono bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300 px-1.5 py-0.5 rounded">
+                  Ao5: {formatTime(ao5)}
+                </span>
+              )}
+              {ao12 && (
+                <span className="text-xs font-mono bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300 px-1.5 py-0.5 rounded">
+                  Ao12: {formatTime(ao12)}
+                </span>
+              )}
+              {history.length > 0 && (
+                <button 
+                  onClick={clearHistory} 
+                  className="text-xs text-red-500 hover:text-red-600 flex items-center gap-1 transition-colors ml-1"
+                >
+                  <Trash2 size={12} />
+                </button>
+              )}
+            </div>
           </div>
           <div className="space-y-2 max-h-60 overflow-y-auto pr-2 hide-scrollbar">
-            {history.slice().reverse().map((solve) => (
-              <div key={solve.id} className="flex justify-between items-center p-2.5 bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 shadow-sm">
-                <span className="font-bold text-sm text-gray-700 dark:text-gray-300">{solve.caseName}</span>
-                <span className="font-mono text-sm font-medium text-blue-600 dark:text-blue-400">{formatTime(solve.time)}</span>
-              </div>
-            ))}
+            <AnimatePresence initial={false}>
+              {history.slice().reverse().map((solve) => (
+                <motion.div 
+                  key={solve.id} 
+                  initial={{ opacity: 0, height: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, height: 'auto', scale: 1 }}
+                  exit={{ opacity: 0, height: 0, scale: 0.9 }}
+                  transition={{ duration: 0.2 }}
+                  className="flex justify-between items-center p-2.5 bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 shadow-sm"
+                >
+                  <span className="font-bold text-sm text-gray-700 dark:text-gray-300">{solve.caseName}</span>
+                  <span className="font-mono text-sm font-medium text-blue-600 dark:text-blue-400">{formatTime(solve.time)}</span>
+                </motion.div>
+              ))}
+            </AnimatePresence>
             {history.length === 0 && (
               <div className="text-sm text-gray-500 text-center py-6 bg-white/50 dark:bg-gray-800/50 rounded-xl border border-dashed border-gray-200 dark:border-gray-700">
                 No solves yet
@@ -275,16 +348,39 @@ export default function Practice() {
       </div>
 
       {/* Main Practice Area */}
-      <div className="flex-1 flex flex-col items-center justify-center p-8 relative">
+      <div 
+        className="flex-1 flex flex-col items-center justify-center p-8 relative select-none touch-manipulation"
+        onTouchStart={handleTimerDown}
+        onTouchEnd={handleTimerUp}
+        onMouseDown={(e) => {
+          if (e.button === 0 && (e.target as HTMLElement).closest('button') === null && (e.target as HTMLElement).closest('select') === null) {
+            handleTimerDown();
+          }
+        }}
+        onMouseUp={(e) => {
+          if (e.button === 0 && (e.target as HTMLElement).closest('button') === null && (e.target as HTMLElement).closest('select') === null) {
+            handleTimerUp();
+          }
+        }}
+      >
         {currentCase ? (
           <div className="w-full max-w-2xl flex flex-col items-center">
             <div className="text-center mb-12">
               <div className="text-sm text-gray-500 dark:text-gray-400 mb-2 font-medium uppercase tracking-widest">
                 Scramble
               </div>
-              <div className="text-2xl md:text-3xl font-mono font-bold text-center leading-relaxed">
-                {currentCase.setup}
-              </div>
+              <AnimatePresence mode="wait">
+                <motion.div 
+                  key={currentCase.setup}
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 10 }}
+                  transition={{ duration: 0.15 }}
+                  className="text-2xl md:text-3xl font-mono font-bold text-center leading-relaxed"
+                >
+                  {currentCase.setup}
+                </motion.div>
+              </AnimatePresence>
             </div>
 
             {settings.showTimer && (
@@ -298,11 +394,15 @@ export default function Practice() {
             )}
 
             <div className="text-gray-500 dark:text-gray-400 mb-8 text-center">
-              Hold <kbd className="px-2 py-1 bg-gray-200 dark:bg-gray-800 rounded font-mono text-sm mx-1">Space</kbd> to start, press <kbd className="px-2 py-1 bg-gray-200 dark:bg-gray-800 rounded font-mono text-sm mx-1">Any Key</kbd> to stop.
+              Hold <kbd className="px-2 py-1 bg-gray-200 dark:bg-gray-800 rounded font-mono text-sm mx-1">Space</kbd> or <span className="font-bold">Tap</span> to start, press <kbd className="px-2 py-1 bg-gray-200 dark:bg-gray-800 rounded font-mono text-sm mx-1">Any Key</kbd> or <span className="font-bold">Tap</span> to stop.
             </div>
 
             {showAlg && (
-              <div className="w-full bg-white dark:bg-gray-900 rounded-2xl p-6 shadow-lg border border-gray-200 dark:border-gray-800 animate-in fade-in slide-in-from-bottom-4">
+              <motion.div 
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="w-full bg-white dark:bg-gray-900 rounded-2xl p-6 shadow-lg border border-gray-200 dark:border-gray-800"
+              >
                 <div className="flex flex-col md:flex-row gap-6">
                   <div className="w-full md:w-48 h-48 bg-gray-100 dark:bg-gray-800 rounded-xl overflow-hidden">
                     <CubeViewer 
@@ -358,7 +458,7 @@ export default function Practice() {
                     </ul>
                   </div>
                 </div>
-              </div>
+              </motion.div>
             )}
           </div>
         ) : (

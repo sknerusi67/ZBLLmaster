@@ -1,10 +1,55 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, NavLink } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, NavLink, useLocation } from 'react-router-dom';
 import { BookOpen, Timer, Settings as SettingsIcon } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useStore } from './store';
 import Learning from './pages/Learning';
 import Practice from './pages/Practice';
 import Settings from './pages/Settings';
+
+function TabContainer({ path, children }: { path: string, children: React.ReactNode }) {
+  const location = useLocation();
+  const isActive = location.pathname === path;
+  
+  return (
+    <motion.div
+      initial={false}
+      animate={{ 
+        opacity: isActive ? 1 : 0, 
+        y: isActive ? 0 : 10,
+        transitionEnd: {
+          display: isActive ? 'block' : 'none'
+        }
+      }}
+      transition={{ duration: 0.2 }}
+      className="absolute inset-0 h-full w-full"
+      style={{ 
+        pointerEvents: isActive ? 'auto' : 'none',
+        zIndex: isActive ? 10 : 0 
+      }}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+function MainContent() {
+  return (
+    <div className="flex-1 overflow-hidden print:overflow-visible relative">
+      <TabContainer path="/">
+        <Learning />
+      </TabContainer>
+      <TabContainer path="/practice">
+        <Practice />
+      </TabContainer>
+      <TabContainer path="/settings">
+        <div className="h-full overflow-y-auto">
+          <Settings />
+        </div>
+      </TabContainer>
+    </div>
+  );
+}
 
 export default function App() {
   const darkMode = useStore((state) => state.settings.darkMode);
@@ -73,12 +118,8 @@ export default function App() {
             </nav>
           </header>
 
-          <main className="flex-1 overflow-hidden print:overflow-visible">
-            <Routes>
-              <Route path="/" element={<Learning />} />
-              <Route path="/practice" element={<Practice />} />
-              <Route path="/settings" element={<Settings />} />
-            </Routes>
+          <main className="flex-1 overflow-hidden print:overflow-visible relative flex flex-col">
+            <MainContent />
           </main>
         </div>
       </Router>
